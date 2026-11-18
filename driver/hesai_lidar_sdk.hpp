@@ -95,11 +95,11 @@ public:
     gpu_parser_ptr_->LoadFiretimesStruct(lidar_ptr_->GetGeneralParser()->getStruct(FIRETIME_STRUCT));
   }
 #endif
-  void InitThread()
+  void InitThread(bool prepare_p64 = false)
   {
     //init lidar with param
     if (nullptr != lidar_ptr_) {
-      lidar_ptr_->Init(param_);
+      lidar_ptr_->Init(param_, prepare_p64);
       if (lidar_ptr_->GetInitFinish(FailInit)) return;
       LogDebug("finish 3: Initialisation all complete !!!");
 #ifdef USE_CUDA
@@ -147,7 +147,7 @@ public:
   }
 
   //init lidar with param. init logger, udp parser, source, ptc client, start receive/parser thread
-  bool Init(const DriverParam& param) 
+  bool Init(const DriverParam& param, bool prepare_p64 = false)
   {
    /*****************************Init decoder******************************************************/ 
     lidar_ptr_ = std::make_shared<Lidar<T_Point>>();
@@ -157,7 +157,7 @@ public:
     }
     source_type_ = param.input_param.source_type;
     param_ = param;
-    init_thread_ptr_ = std::make_shared<std::thread>(std::bind(&HesaiLidarSdk::InitThread, this));
+    init_thread_ptr_ = std::make_shared<std::thread>(&HesaiLidarSdk::InitThread, this, prepare_p64);
     if (param.input_param.device_ip_address != "") {
       device_ip_address_ = inet_addr(param.input_param.device_ip_address.c_str());
       if(param.input_param.device_fault_port >= 1024 && param.input_param.device_fault_port <= 65535 && device_ip_address_ != INADDR_NONE){

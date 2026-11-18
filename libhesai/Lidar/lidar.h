@@ -154,7 +154,12 @@ public:
   Lidar& operator=(const Lidar&) = delete;
 
   // init lidar with param. init logger, udp parser, source, ptc client, start receive/parser thread
-  int Init(const DriverParam& param) {
+  static bool matchesConfiguredP64(const UdpPacket &p) {
+    return !p.is_timeout && (p.packet_len == PKT_SIZE_64_B6 || p.packet_len == PKT_SIZE_64_B6 + 4) &&
+           p.buffer[0] == 0xee && p.buffer[1] == 0xff && p.buffer[2] == 64 && p.buffer[3] == 6;
+  }
+
+  int Init(const DriverParam& param, bool prepare_p64 = false) {
 #ifdef _MSC_VER
     SetThreadPriorityWin(THREAD_PRIORITY_TIME_CRITICAL);
 #else
@@ -237,6 +242,8 @@ public:
       }
 
       frame_.fParam.Init(param);
+      configured_p64_ = prepare_p64 && param.input_param.source_type == DATA_FROM_LIDAR;
+      if (configured_p64_) udp_parser_->CreatGeneralParser("Pandar64");
    
       SetThreadNum(param.decoder_param.thread_num);
       /********************************************************************************/
@@ -259,7 +266,9 @@ public:
       }
       UdpPacket udp_packet;
       auto init_start_time = std::chrono::high_resolution_clock::now();
-      while (GetGeneralParser() == nullptr && init_running) {
+      bool need_p64_bootstrap = configured_p64_;
+      bool warned_mismatch = false;
+      while ((need_p64_bootstrap || GetGeneralParser() == nullptr) && init_running) {
         int ret = this->GetOnePacket(udp_packet);
         auto end_time = std::chrono::high_resolution_clock::now();
         std::chrono::duration<double> elapsed_seconds = end_time - init_start_time;
@@ -269,9 +278,21 @@ public:
           std::this_thread::sleep_for(std::chrono::milliseconds(10));
           continue;
         }
-        this->DecodePacket(frame_, udp_packet);
+        if (need_p64_bootstrap) {
+          if (!matchesConfiguredP64(udp_packet)) {
+            if (!udp_packet.is_timeout && !warned_mismatch) {
+              LogWarning("configured Pandar64: ignoring incompatible bootstrap packet");
+              warned_mismatch = true;
+            }
+            continue;
+          }
+          // Autodetection consumes the first MSOP for parser creation, not frame data.
+          need_p64_bootstrap = false;
+        } else {
+          this->DecodePacket(frame_, udp_packet);
+        }
       }
-      if (GetGeneralParser() == nullptr) {
+      if (need_p64_bootstrap || GetGeneralParser() == nullptr) {
         LogFatal("get cloud point fail, init exit");
         init_finish_[FailInit] = true;
         return res;
@@ -445,6 +466,7 @@ public:
   // covert a origin udp packet to decoded packet, the decode function is in UdpParser module
   // covert a origin udp packet to decoded data, and pass the decoded data to a frame struct to reduce memory copy
   int DecodePacket(LidarDecodedFrame<T_Point> &frame, const UdpPacket& udp_packet) {
+    if (configured_p64_ && !udp_packet.is_timeout && !matchesConfiguredP64(udp_packet)) return -1;
     if (udp_parser_) {
       return udp_parser_->DecodePacket(frame, udp_packet);
     } else
@@ -737,6 +759,7 @@ public:
 private:
   bool init_finish_[TotalStatus];           // 0: 基本初始化完成， 1：ptc初始化完成， 2：角度校准文件加载完成， 3：全部初始化完成
   std::shared_ptr<UdpParser<T_Point>> udp_parser_;
+  bool configured_p64_ = false;
   std::shared_ptr<PcapSaver> pcap_saver_;
   std::shared_ptr<Source> source_;
   std::shared_ptr<Source> source_fault_message_;
