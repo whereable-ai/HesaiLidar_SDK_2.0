@@ -125,6 +125,7 @@ struct UdpPacket {
   uint32_t ip;
   uint16_t port;
   bool is_timeout = false;
+  uint64_t host_rx_steady_ns = 0;  // Live UDP only; never a sensor/header timestamp.
   UdpPacket(const uint8_t* data = nullptr, uint16_t sz = 0, uint64_t tm = 0, 
             uint32_t i_ip = 0, uint16_t i_port = 0, bool is_timeout = false)
   : packet_len(sz), recv_timestamp(tm), ip(i_ip), port(i_port), is_timeout(is_timeout)
@@ -144,6 +145,19 @@ typedef std::vector<doubleArray_t> doubleArrayArray_t;
 typedef std::vector<u16Array_t> u16ArrayArray_t;
 typedef std::vector<std::string> stringArray_t;
 typedef std::vector<UdpPacket> UdpFrame_t;
+inline uint64_t CompactedFrameLastRxNs(const UdpFrame_t &packets,const uint32_t *valid,
+                                      size_t slots,uint32_t points) {
+  if (!valid || packets.size()!=slots) return 0;
+  uint64_t latest=0,count=0;
+  for (size_t i=0;i<slots;++i) {
+    if (!valid[i]) continue;
+    const auto &p=packets[i];
+    if (p.is_timeout || !p.host_rx_steady_ns) return 0;
+    if (p.host_rx_steady_ns>latest) latest=p.host_rx_steady_ns;
+    count+=valid[i];
+  }
+  return count==points ? latest : 0;
+}
 typedef std::vector<UdpFrame_t> UdpFrameArray_t;
 
 struct LidarOpticalCenter {

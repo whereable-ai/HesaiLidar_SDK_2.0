@@ -53,11 +53,17 @@ private:
   std::function<void(const LidarImuData&)> imu_cb_;
   bool is_thread_runing_;
   std::mutex frame_decode_mutex_;
+  const UdpFrame_t *callback_packets_ = nullptr;
   uint32_t device_ip_address_ = 0;
   uint16_t device_udp_port_ = 0;
   uint16_t device_fault_port_ = 0;
   LidarImuData last_imu_data_;
 public:
+  // Only valid inside the synchronous callback of an ordinary packet-compacted frame.
+  uint64_t LastContributingRxNs(const LidarDecodedFrame<T_Point> &frame) const {
+    if (!callback_packets_ || frame.packet_num>frame.maxPacketPerFrame) return 0;
+    return CompactedFrameLastRxNs(*callback_packets_,frame.valid_points,frame.packet_num,frame.points_num);
+  }
   std::shared_ptr<Lidar<T_Point>> lidar_ptr_;
 #ifdef USE_CUDA
   UdpParserGpu<T_Point> *gpu_parser_ptr_{nullptr};
@@ -301,7 +307,8 @@ public:
           auto& rq = lidar_ptr_->frame_.fParam.remake_config;
           lidar_ptr_->frame_.points_num = rq.max_azi_scan * rq.max_elev_scan;
         }
-        if (lidar_ptr_->frame_.points_num == 0) {
+        const bool compacted = lidar_ptr_->frame_.points_num == 0;
+        if (compacted) {
           uint32_t points_num = 0;
           for (uint32_t i = 0; i < lidar_ptr_->frame_.packet_num; i++) {
             if (points_num != i * lidar_ptr_->frame_.per_points_num) {
@@ -320,7 +327,12 @@ public:
         }
         //log info, display frame message
         if (ret == 0 && lidar_ptr_->frame_.points_num > kMinPointsOfOneFrame) {
+          auto &f=lidar_ptr_->frame_;
+          if (compacted && !f.fParam.use_cuda && !f.fParam.remake_config.flag &&
+              f.fParam.IsMultiFrameFrequency()==0 && !f.multi_points_num)
+            callback_packets_=&udp_packet_frame;
           MultiSend();
+          callback_packets_=nullptr;
 
           //publish upd packet topic
           if(pkt_cb_) {

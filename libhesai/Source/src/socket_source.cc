@@ -37,6 +37,7 @@ ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <sstream>
 #include <iostream>
 #include <cstring>
+#include <chrono>
 using namespace hesai::lidar;
 SocketSource::SocketSource(const uint16_t port, const std::string& localIp, const std::string& multicastIp) {
   client_ip_.clear();
@@ -248,11 +249,16 @@ int SocketSource::Receive(UdpPacket& udpPacket, uint16_t u16Len, int flags,
     FD_ZERO(&rfd);
 
     FD_SET(udp_sock_, &rfd);
+    auto mark_rx = [&] {
+      if (len > 0) udpPacket.host_rx_steady_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    };
     if (!is_select_) {
       sockaddr_in clientAddr;
       socklen_t addrLen = sizeof(sockaddr);
       len = recvfrom(udp_sock_, (char*)udpPacket.buffer, u16Len, flags,
                       (sockaddr*)&clientAddr, &addrLen);
+      mark_rx();
       if(len == -1) { is_select_ = true; }
       else {
         udpPacket.ip = clientAddr.sin_addr.s_addr;
@@ -265,7 +271,8 @@ int SocketSource::Receive(UdpPacket& udpPacket, uint16_t u16Len, int flags,
         sockaddr_in clientAddr;
         socklen_t addrLen = sizeof(sockaddr);
         len = recvfrom(udp_sock_, (char*)udpPacket.buffer, u16Len, flags,
-                     (sockaddr*)&clientAddr, &addrLen);      
+                     (sockaddr*)&clientAddr, &addrLen);
+        mark_rx();
         udpPacket.ip = clientAddr.sin_addr.s_addr;
         udpPacket.port = ntohs(clientAddr.sin_port);  
       } else if (cnt == 0) {
